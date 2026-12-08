@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VSFS Inspector — Hamza Damlakhi</title>
+  <meta name="description" content="A C filesystem consistency checker: traversal, hard links, direct and indirect blocks, ownership checks, and reproducible verification. A case study by Hamza Damlakhi.">
+  <meta name="theme-color" content="#1f302e">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+  <header class="header"><a class="wordmark" href="../index.html">Hamza Damlakhi<span>.</span></a><nav aria-label="Main navigation"><a href="../index.html#work">Work</a><a href="../index.html#about">About</a><a href="mailto:hamzadamlakhi@csus.edu">Contact</a></nav></header>
+  <main id="main">
+    <div class="case-hero">
+      <a class="back" href="../index.html#work">← All work</a>
+      <p class="eyebrow">Engineering case study / Operating systems</p>
+      <h1>VSFS Inspector</h1>
+      <p class="lede">A filesystem can look readable and still be inconsistent. I implemented checks that compare its directory tree, inode records, allocation bitmaps, and block ownership—without changing the image.</p>
+      <div class="actions"><a class="button" href="https://github.com/BebsiOW/vsfs-inspector">View repository <span aria-hidden="true">↗</span></a><a class="text-link" href="https://github.com/BebsiOW/vsfs-inspector/blob/main/statimg.c">Read the C implementation ↗</a></div>
+      <dl class="facts"><div><dt>Context</dt><dd>Operating systems coursework</dd></div><div><dt>Implementation</dt><dd>C11 · standard C library</dd></div><div><dt>Format</dt><dd>64 KiB · 64 inodes</dd></div><div><dt>Behavior</dt><dd>Inspect &amp; report; read-only</dd></div></dl>
+    </div>
+    <div class="case-layout">
+      <aside class="toc" aria-label="Case study contents"><p>In this case study</p><a href="#problem">01 Problem &amp; contribution</a><a href="#architecture">02 Architecture</a><a href="#decisions">03 Design decisions</a><a href="#verification">04 Verification</a><a href="#debugging">05 Failure analysis</a><a href="#limits">06 Limits &amp; next steps</a></aside>
+      <div class="case-content">
+        <section class="case-section" id="problem"><h2>01 / Find conflicting claims.</h2>
+          <p>A filesystem stores several descriptions of the same state. A directory says which inode a name refers to. An inode records its type, link count, and block pointers. Allocation bitmaps say which inodes and blocks are in use. Corruption appears when those descriptions disagree.</p>
+          <p>The challenge is to cross-check these records while safely traversing data that may itself be malformed. A successful run must distinguish a clean image, detected corruption, and an I/O or usage failure.</p>
+          <h3>My contribution</h3>
+          <p>I implemented five staged functions in <code>statimg.c</code>: <code>validate_superblock</code>, <code>check_block_ptr</code>, <code>print_inode_blocks</code>, <code>walk_dir</code>, and <code>check_all_inodes_and_blocks</code>. Together they validate the format, traverse directories, enumerate direct and indirect blocks, and reconcile metadata.</p>
+          <div class="callout"><p><strong>Provided by the instructor:</strong> the format header, disk-image fixtures, original Makefile and README, main/helper code, and function contracts. These materials are published with the instructor’s permission. I claim the five implementations above, not the supplied scaffold.</p></div>
+          <p class="provenance">AI assistance helped prepare this portfolio’s prose, layout, and new regression runner. The original C logic is preserved. The completed scaffold comments were relabeled from “TODO” to “Course contract.”</p>
+        </section>
+        <section class="case-section" id="architecture"><h2>02 / Traverse, then reconcile.</h2>
+          <p>The inspector first checks the superblock against the known format, then loads both allocation bitmaps and the inode table into one context. It collects directory references during a root traversal and separately checks ownership across every allocated inode.</p>
+          <figure class="diagram">
+            <svg viewBox="0 0 650 395" role="img" aria-labelledby="architecture-title architecture-desc" xmlns="http://www.w3.org/2000/svg">
+              <title id="architecture-title">Filesystem inspection architecture</title><desc id="architecture-desc">A validated image supplies the in-memory metadata context. Root traversal records directory references and visits. An all-inode scan checks those observations against inode metadata and records block ownership. A final data-bitmap sweep identifies unowned allocations before status is reported.</desc>
+              <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#52625e"/></marker></defs>
+              <g fill="#fffefa" stroke="#a6b19e"><rect x="15" y="15" width="620" height="65"/><rect x="15" y="125" width="295" height="100"/><rect x="340" y="125" width="295" height="100"/><rect x="15" y="275" width="620" height="90"/></g>
+              <g fill="#1f302e" font-family="system-ui,sans-serif" text-anchor="middle"><text x="325" y="42" font-size="17" font-weight="600">Validate image → load metadata context</text><text x="325" y="64" font-size="13">superblock · inode bitmap · data bitmap · 64 inodes</text><text x="162" y="155" font-size="16" font-weight="600">Walk from root</text><text x="162" y="179" font-size="13">paths + actual_refs[]</text><text x="162" y="201" font-size="13">visited_dir[] prevents revisits</text><text x="487" y="155" font-size="16" font-weight="600">Scan all allocated inodes</text><text x="487" y="179" font-size="13">bitmaps + links + pointers</text><text x="487" y="201" font-size="13">block_refs[] + first owner</text><text x="325" y="305" font-size="17" font-weight="600">Sweep data bitmap → report status</text><text x="325" y="330" font-size="13">allocated + no owner = leaked block</text><text x="325" y="350" font-size="13">clean: exit 0 · corrupt: exit 1 · usage / I/O: exit 2</text></g>
+              <g stroke="#52625e" stroke-width="1.5" fill="none" marker-end="url(#arrow)"><path d="M162 80 V119"/><path d="M310 175 H334"/><path d="M487 225 V250 H325 V269"/></g>
+            </svg>
+            <figcaption>Inspection state remains in memory; the image is opened in binary read mode. The arrow between scans represents the reference counts consumed by the consistency checks.</figcaption>
+          </figure>
+          <div class="table-scroll"><table><caption>The fixed on-disk layout defined in the course header</caption><thead><tr><th>Block range</th><th>Contents</th><th>What the inspector uses</th></tr></thead><tbody><tr><td>0</td><td>Superblock</td><td>Magic number and geometry</td></tr><tr><td>1–2</td><td>Inode and data bitmaps</td><td>Allocation claims</td></tr><tr><td>3–6</td><td>64 inodes</td><td>Types, sizes, links, block addresses</td></tr><tr><td>7–63</td><td>57 data-region blocks</td><td>Directory entries, contents, indirect pointers</td></tr></tbody></table></div>
+          <p>Each block is 1,024 bytes. Each inode has eight direct pointers and one indirect pointer; that indirect block holds up to 256 addresses. The indirect block consumes space and must itself be counted as owned.</p>
+        </section>
+        <section class="case-section" id="decisions"><h2>03 / Choices that affect correctness.</h2>
+          <h3>Separate reachability from allocation.</h3><p>A directory walk alone cannot discover an allocated inode that no reachable directory mentions. The independent inode sweep catches those orphans and checks their blocks. The extra pass is small for a fixed 64-inode table and keeps namespace traversal separate from allocation checks.</p>
+          <h3>Distinguish hard links from duplicate blocks.</h3><p>In the clean image, <code>/a.txt</code> and <code>/docs/a_link.txt</code> both name inode 1. Both contribute to <code>actual_refs[1]</code>. But block ownership is counted once per inode during the full inode sweep, rather than once per pathname. This avoids flagging a valid hard link as two files claiming the same block.</p>
+          <h3>Count an entry without following it.</h3><p><code>.</code> and <code>..</code> contribute to directory link counts, but recursively following them would revisit directories. The traversal increments the target’s reference count before skipping those names. For other directory entries, a visited array prevents repeated traversal.</p>
+          <h3>Validate before indexing.</h3><p>A zero block pointer means an unused slot. A nonzero pointer must lie inside the data region before it can index block-tracking arrays. Directory targets are checked against the inode count before their inode record is read. These checks matter because the input is allowed to contain corruption.</p>
+          <h3>Report without choosing a repair policy.</h3><p>The program opens the image with <code>fopen(path, "rb")</code>. It gathers evidence and reports inconsistencies without deciding whether a bitmap, inode, or directory should win a disagreement. Repair would require a separate policy and stronger guarantees about preserving user data.</p>
+        </section>
+        <section class="case-section" id="verification"><h2>04 / Evidence you can reproduce.</h2>
+          <p>The supplied implementation builds with C11 and warnings treated as errors. During portfolio preparation, I added a runner that checks exact diagnostics, final status, and exit codes. It exercises all eight supplied images, six temporary image mutations, and three CLI/I/O failure cases.</p>
+          <span class="badge">17 / 17 invocation checks passed</span>
+          <div class="table-scroll"><table><caption>Observed results from all eight supplied fixtures</caption><thead><tr><th>Image</th><th>Observed result</th><th>Exit</th></tr></thead><tbody><tr><td><code>clean.img</code></td><td>Clean; hard links and indirect pointers accepted</td><td>0</td></tr><tr><td><code>bad_magic.img</code></td><td>Bad superblock</td><td>1</td></tr><tr><td><code>cycle.img</code></td><td>Directory revisit at <code>/docs/loop</code></td><td>1</td></tr><tr><td><code>dir_links.img</code></td><td>Dangling entry and link-count mismatch</td><td>1</td></tr><tr><td><code>dup_block.img</code></td><td>Block 10 claimed by inodes 1 and 3</td><td>1</td></tr><tr><td><code>leak_block.img</code></td><td>Unowned allocation at block 25</td><td>1</td></tr><tr><td><code>orphan.img</code></td><td>Bitmap mismatch and orphan inode 4</td><td>1</td></tr><tr><td><code>unmarked_block.img</code></td><td>Block 20 referenced but not marked allocated</td><td>1</td></tr></tbody></table></div>
+          <p>Additional checks cover pointers into metadata or beyond the image, invalid indirect entries, an invalid directory target, a full-width directory name, incorrect geometry, a truncated image, a missing file, and a missing argument. SHA-256 comparisons confirm that all eight supplied images are unchanged after testing.</p>
+          <pre><code>$ ./statimg test_imgs/dup_block.img
+SUPERBLOCK blocks=64 inodes=64 data_start=7 data_blocks=57
+ENTRY path=/a.txt inode=1 type=FILE size=1200 links=2 blocks=[8,10]
+ENTRY path=/docs inode=2 type=DIR size=128 links=2 blocks=[9]
+ENTRY path=/docs/a_link.txt inode=1 type=FILE size=1200 links=2 blocks=[8,10]
+ENTRY path=/docs/big.bin inode=3 type=FILE size=10240 links=1 blocks=[10,11,12,13,14,15,16,17,18,19,20] indirect=18
+ERROR duplicate_block block=10 first_inode=1 second_inode=3
+STATUS corrupt errors=1</code></pre>
+          <p class="small">The full output above is from an actual fixture run, not illustrative output.</p>
+          <h3>Run it from a fresh clone.</h3>
+          <pre><code>git clone https://github.com/BebsiOW/vsfs-inspector.git
+cd vsfs-inspector
+make
+make test
+make test-sanitize</code></pre>
+          <p>Use Linux or WSL with GCC, Make, and Python 3.9+. The captured sanitizer run passed all 17 checks with AddressSanitizer and UndefinedBehaviorSanitizer enabled. It used <code>ASAN_OPTIONS=detect_leaks=0 make test-sanitize</code> because this environment’s tracing prevents LeakSanitizer from running. Valgrind was unavailable. No leak-check result is claimed.</p>
+          <p><a href="https://github.com/BebsiOW/vsfs-inspector/blob/main/evidence/verification.txt">Read the captured verification log ↗</a> · <a href="https://github.com/BebsiOW/vsfs-inspector/blob/main/tests/verify.py">Inspect the regression runner ↗</a></p>
+        </section>
+        <section class="case-section" id="debugging"><h2>05 / Make failure observable.</h2>
+          <p>A verification weakness surfaced while preparing this portfolio: the original Makefile ignored every nonzero exit on corrupted images. That allowed the expected corruption exit code of 1, but would also ignore a crash or an unexpected I/O error. It also skipped the supplied bad-magic and cycle images.</p>
+          <p>I replaced those ignored commands with a runner that requires the specific exit code and expected diagnostic lines. A corrupt image now passes the test only when the checker diagnoses the intended inconsistency. This is a test-harness improvement made during portfolio preparation; it is not a reconstructed story about a bug I remember fixing during the course.</p>
+          <div class="callout"><p><strong>An implementation edge case:</strong> <code>cycle.img</code> links <code>/docs/loop</code> back to root inode 0. The traversal records that reference, sees the directory was already visited, emits <code>ERROR dir_cycle</code>, and returns a corruption status instead of recursing indefinitely. The runner asserts that exact path and exit code.</p></div>
+        </section>
+        <section class="case-section" id="limits"><h2>06 / The boundary is part of the design.</h2>
+          <p>This is a checker for a teaching filesystem, with intentionally limited scope. Passing these tests demonstrates the exercised behaviors; it is not a proof against every malformed image.</p>
+          <ul><li><strong>Fixed format:</strong> native C structs and the supplied little-endian layout, rather than a portable decoder or support for production filesystems.</li><li><strong>Direct directory traversal:</strong> indirect pointers are checked for ownership, but directory entries stored in indirect data blocks are not traversed.</li><li><strong>Revisit detection:</strong> a visited flag catches repeated directories, without distinguishing a back edge from multiple parent links.</li><li><strong>Incomplete semantic checks:</strong> root/type validation, file-size versus block-count agreement, and <code>.</code>/<code>..</code> target semantics need stronger validation.</li><li><strong>Bounded path storage:</strong> the fixed 2,048-byte path buffer can truncate deeply nested paths. Unreachable directory entries also do not contribute to the root walk’s reference counts.</li></ul>
+          <p>Next I would add explicit endian decoding, strengthen root and inode-type validation, extend directory traversal to indirect blocks, and expand adversarial-image coverage. Any repair mode would come later, with a clear policy for conflicting metadata.</p>
+        </section>
+        <div class="case-ending"><a class="button" href="https://github.com/BebsiOW/vsfs-inspector">Explore the repository <span aria-hidden="true">↗</span></a><p class="provenance">Implementation: Hamza Damlakhi · Course scaffolding credited above · Verification captured December 8, 2026</p></div>
+      </div>
+    </div>
+  </main>
+  <footer class="footer"><a href="../index.html">← Back to portfolio</a><a href="mailto:hamzadamlakhi@csus.edu">hamzadamlakhi@csus.edu</a></footer>
+</div>
+</body>
+</html>
